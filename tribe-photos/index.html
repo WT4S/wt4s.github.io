@@ -2,25 +2,27 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Fits the phone screen and fills the area around the iPhone notch -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Book with Tribe Photos</title>
   <!-- Preview card when the link is shared by text or social media -->
   <meta property="og:title" content="Book with Tribe Photos">
   <meta property="og:description" content="Pick a service, a day and a time. Powered by BookedUp.">
-  <!-- Keep search engines from listing this forwarding page -->
+  <!-- Keep search engines from listing this page -->
   <meta name="robots" content="noindex">
-  <!-- Forward right away (works even if JavaScript is off) -->
-  <meta http-equiv="refresh" content="0; url=https://script.google.com/macros/s/AKfycbyKDiMdoJWFTcwUThxShxxXRLxr22i_yg2aIoApv4zoTSVfELkXzA9CGAvKgBSR5Sc/exec">
-  <!-- Faster forward that also keeps the back button working -->
-  <script>window.location.replace("https://script.google.com/macros/s/AKfycbyKDiMdoJWFTcwUThxShxxXRLxr22i_yg2aIoApv4zoTSVfELkXzA9CGAvKgBSR5Sc/exec");</script>
+  <!-- Never tells other sites where a click came from -->
+  <meta name="referrer" content="no-referrer">
   <style>
-    body { font-family: -apple-system, sans-serif; background: #111; color: #fff;
-           display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; text-align: center; }
-    a { color: #C9A227; }
+    /* The booking page fills the whole screen with no edges */
+    html, body { margin: 0; padding: 0; height: 100%; background: #ffffff; }
+    iframe { display: block; border: 0; width: 100%; height: 100vh; height: 100dvh; }
   </style>
 </head>
 <body>
-  <!-- Only seen for a split second, or if forwarding is blocked -->
-  <p>Opening the booking page for Tribe Photos...<br><br><a href="https://script.google.com/macros/s/AKfycbyKDiMdoJWFTcwUThxShxxXRLxr22i_yg2aIoApv4zoTSVfELkXzA9CGAvKgBSR5Sc/exec">Tap here if it does not open</a></p>
+  <!-- The booking page itself. The link inside only shows on very old
+       browsers that cannot show frames. -->
+  <iframe src="https://script.google.com/macros/s/AKfycbyKDiMdoJWFTcwUThxShxxXRLxr22i_yg2aIoApv4zoTSVfELkXzA9CGAvKgBSR5Sc/exec" title="Book with Tribe Photos" referrerpolicy="no-referrer" allow="clipboard-write">
+    <a href="https://script.google.com/macros/s/AKfycbyKDiMdoJWFTcwUThxShxxXRLxr22i_yg2aIoApv4zoTSVfELkXzA9CGAvKgBSR5Sc/exec">Open the booking page for Tribe Photos</a>
+  </iframe>
 </body>
 </html>
