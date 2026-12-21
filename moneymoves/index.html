@@ -155,7 +155,7 @@ dialog{border-radius:22px;margin:auto}
 <body>
 <header>
   <div class="hrow">
-    <div class="brand"><h1>MoneyMoves</h1><small>v2.3</small></div>
+    <div class="brand"><h1>MoneyMoves</h1><small>v2.4</small></div>
     <div class="month">
       <button id="prevM" aria-label="Previous month">&#8249;</button>
       <span id="monthLbl" class="num"></span>
@@ -1073,7 +1073,12 @@ setInterval(() => { if (document.visibilityState === 'visible') { runRepeats(); 
 /* other tabs or windows of the app stay in step */
 addEventListener('storage', e => { if (e.key === KEY) { load(); render(); } });
 /* works offline once opened from the web (not needed when opened as a file on the Mac) */
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  /* when a newer version arrives, reload once so you see it right away */
+  const hadOne = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne && !reloaded && !document.querySelector('dialog[open]')) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(reg => { reg.update(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); }); }).catch(() => {});
+}
 
 load();
 go();
