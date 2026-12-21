@@ -155,7 +155,7 @@ dialog{border-radius:22px;margin:auto}
 <body>
 <header>
   <div class="hrow">
-    <div class="brand"><h1>MoneyMoves</h1><small>v2.2</small></div>
+    <div class="brand"><h1>MoneyMoves</h1><small>v2.3</small></div>
     <div class="month">
       <button id="prevM" aria-label="Previous month">&#8249;</button>
       <span id="monthLbl" class="num"></span>
@@ -366,7 +366,7 @@ let base = null; /* set up near the end: saves to this device */
 
 try { const m = sessionStorage.getItem('mm-month'); if (m && /^\d{4}-\d{2}$/.test(m)) month = m; } catch (e) {}
 
-const allCats = () => [...BASE_CATS, ...(settings.cats || []).filter(c => !BASE_CATS.includes(c))];
+const allCats = () => [...BASE_CATS, ...(settings.cats || []).filter(c => !BASE_CATS.includes(c))].filter(c => !(settings.hidden || []).includes(c));
 const initial = s => esc((s || '?').trim().charAt(0).toUpperCase());
 
 /* ---------- numbers for a month ---------- */
@@ -510,6 +510,7 @@ function drawBudgets(T) {
       const v = T.byCat[c] || 0, lim = b[c] || 0, over = lim && v > lim;
       return `<div><div class="row"><span><b>${esc(c)}</b><br><span class="muted small num">${esc(money(v))} spent${lim ? (over ? ', <span class="neg">over by ' + esc(money(v - lim)) + '</span>' : ', ' + esc(money(lim - v)) + ' left') : ''}</span></span>
         <input data-budget="${esc(c)}" inputmode="decimal" aria-label="Monthly limit for ${esc(c)}" placeholder="No limit" value="${lim ? (lim / 100) : ''}" style="width:110px;text-align:right" ${canSave ? '' : 'disabled'}></div>
+        <button class="link" data-cat-del="${esc(c)}" style="font-size:13px;padding:4px 0">Remove</button>
         ${lim ? `<div class="bar"><i class="${over ? 'over' : ''}" style="width:${Math.min(100, v / lim * 100)}%"></i></div>` : ''}</div>`;
     }).join('');
   }
@@ -580,7 +581,7 @@ const billRef = id => base.collection('bills').doc(id);
 const repRef = id => base.collection('reps').doc(id);
 const favRef = id => base.collection('favs').doc(id);
 const setRef = () => base.collection('prefs').doc('settings');
-async function saveSettings() { if (!setLoaded) { toast('Still loading, try again in a moment'); return; } await write(() => setRef().set({cats: settings.cats || [], budgets: settings.budgets || {}})); }
+async function saveSettings() { if (!setLoaded) { toast('Still loading, try again in a moment'); return; } await write(() => setRef().set({cats: settings.cats || [], budgets: settings.budgets || {}, hidden: settings.hidden || []})); }
 
 /* ---------- dialogs ---------- */
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
@@ -606,6 +607,7 @@ function setKind(k) {
   const isSave = k === 'save' || k === 'withdraw';
   $('catWrap').hidden = isSave; $('goalWrap').hidden = !isSave;
   const cats = k === 'income' ? INCOME_CATS : allCats();
+  if (editing && editing.cat && editing.kind === k && !cats.includes(editing.cat)) cats.push(editing.cat);
   if (!cats.includes(pickedCat)) pickedCat = cats[0];
   $('catChips').innerHTML = cats.map(c => `<button type="button" data-cat="${esc(c)}" aria-pressed="${c === pickedCat}">${esc(c)}</button>`).join('');
   $('txGoal').innerHTML = goals.length ? goals.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('') : '<option value="">Make a goal first (Savings tab)</option>';
@@ -770,9 +772,21 @@ $('addCat').onclick = async () => {
   if (!name) return;
   const clean = String(name).slice(0, 30);
   if (allCats().some(c => c.toLowerCase() === clean.toLowerCase())) { toast('You already have that one'); return; }
-  settings.cats = [...(settings.cats || []), clean];
+  const wasHidden = (settings.hidden || []).find(c => c.toLowerCase() === clean.toLowerCase());
+  if (wasHidden) settings.hidden = settings.hidden.filter(c => c !== wasHidden);
+  else settings.cats = [...(settings.cats || []), clean];
   await saveSettings(); render();
 };
+/* remove a category: past entries keep their category, it just stops showing as a choice */
+document.addEventListener('click', async e => {
+  const d = e.target.closest('[data-cat-del]'); if (!d || !e.isTrusted) return;
+  const c = d.dataset.catDel;
+  if (!await ask('Remove ' + c + '?', 'It stops showing as a choice and its limit is cleared. Entries you already logged keep this category. You can add it back any time.', 'Remove')) return;
+  settings.cats = (settings.cats || []).filter(x => x !== c);
+  if (BASE_CATS.includes(c)) settings.hidden = [...new Set([...(settings.hidden || []), c])];
+  settings.budgets = {...(settings.budgets || {})}; delete settings.budgets[c];
+  await saveSettings(); render(); toast(c + ' removed');
+});
 
 /* bills */
 let editBill = null;
@@ -867,7 +881,7 @@ $('restoreFile').onchange = async e => {
   tx = merge(tx, d.tx.filter(t => t && t.date && t.amt > 0));
   goals = merge(goals, d.goals); bills = merge(bills, d.bills); reps = merge(reps, d.reps); favs = merge(favs, d.favs);
   const sc = d.settings || {};
-  settings = {cats: [...new Set([...(settings.cats || []), ...(sc.cats || [])])], budgets: {...(settings.budgets || {}), ...(sc.budgets || {})}, up: Date.now()};
+  settings = {cats: [...new Set([...(settings.cats || []), ...(sc.cats || [])])], budgets: {...(settings.budgets || {}), ...(sc.budgets || {})}, hidden: [...new Set([...(settings.hidden || []), ...(sc.hidden || [])])], up: Date.now()};
   persist(); render(); toast('Backup added');
 };
 
@@ -894,7 +908,7 @@ const lists = {tx: () => tx, goals: () => goals, bills: () => bills, reps: () =>
 const putList = {tx: v => { tx = v; }, goals: v => { goals = v; }, bills: v => { bills = v; }, reps: v => { reps = v; }, favs: v => { favs = v; }};
 base = {collection: name => ({doc: id => ({
   async set(d) {
-    if (name === 'prefs') settings = {cats: [...(d.cats || [])], budgets: {...(d.budgets || {})}, up: Date.now()};
+    if (name === 'prefs') settings = {cats: [...(d.cats || [])], budgets: {...(d.budgets || {})}, hidden: [...(d.hidden || [])], up: Date.now()};
     else putList[name]([...lists[name]().filter(x => x.id !== id), {...d, id, up: Date.now()}]);
     if (!persist()) throw {code: 'quota_exceeded'};
     render();
