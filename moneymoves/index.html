@@ -117,7 +117,9 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .sheet .ch{margin-bottom:6px}
 .x{background:none;border:0;font-size:26px;width:44px;height:44px;cursor:pointer;color:var(--muted)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom));background:var(--dark);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
-.toast.on{opacity:1}
+.toast{display:flex;align-items:center;white-space:nowrap;max-width:calc(100vw - 32px)}.toast.on{opacity:1}.toast.act{pointer-events:auto}
+.toast .undo{margin-left:14px;background:none;border:0;color:var(--gold);font-weight:700;min-height:32px;cursor:pointer;font-size:15px}
+.fav{display:flex;flex-direction:column;align-items:flex-start;line-height:1.2}.fav small{font-size:12px;color:var(--muted)}.chips button[aria-pressed=true] small{color:inherit}
 textarea.copy{width:100%;height:140px;font:13px/1.4 ui-monospace,monospace;border-radius:12px;border:1px solid var(--line);padding:10px;background:var(--bg)}
 /* Mac and other wide screens: side menu + dashboard grid */
 [hidden]{display:none!important}
@@ -153,7 +155,7 @@ dialog{border-radius:22px;margin:auto}
 <body>
 <header>
   <div class="hrow">
-    <div class="brand"><h1>MoneyMoves</h1><small>v2.1</small></div>
+    <div class="brand"><h1>MoneyMoves</h1><small>v2.2</small></div>
     <div class="month">
       <button id="prevM" aria-label="Previous month">&#8249;</button>
       <span id="monthLbl" class="num"></span>
@@ -174,6 +176,7 @@ dialog{border-radius:22px;margin:auto}
 
 <main>
   <section class="view" id="v-home">
+    <div class="card" id="quickCard" hidden><div class="ch"><h3>Quick add</h3><a href="#bills">Edit</a></div><p class="muted small" style="margin:-4px 0 8px">Tap one to log it for today.</p><div class="chips wrap" id="quickChips"></div></div>
     <div class="card" id="budgetCard"></div>
     <div class="card wide-only"><div class="ch"><h3>Savings goals</h3><a href="#savings">Open</a></div><div id="goalsMini"></div></div>
     <div class="card" id="billsSoon"></div>
@@ -236,6 +239,16 @@ dialog{border-radius:22px;margin:auto}
 
   <section class="view" id="v-bills">
     <div class="card">
+      <div class="ch"><h3>Repeating entries</h3><button class="link" id="addRep">+ Add one</button></div>
+      <p class="muted small" style="margin:0 0 4px">Paychecks and regular costs that log themselves on their date.</p>
+      <div id="repList" class="rows"></div>
+    </div>
+    <div class="card">
+      <h3>Favorites</h3>
+      <p class="muted small" style="margin:0 0 4px">Things you log often. They show as one-tap buttons on Home. To make one, fill in the Add screen and tap Save as favorite.</p>
+      <div id="favList" class="rows"></div>
+    </div>
+    <div class="card">
       <div class="ch"><h3>Monthly bills</h3><button class="link" id="addBill">+ Add bill</button></div>
       <div class="muted small" id="billSum"></div>
     </div>
@@ -260,6 +273,7 @@ dialog{border-radius:22px;margin:auto}
 <!-- Add or edit an entry -->
 <dialog id="txDlg"><form class="sheet" id="txForm">
   <div class="ch"><h2 id="txTitle">Add an entry</h2><button type="button" class="x" data-close aria-label="Close">&times;</button></div>
+  <div id="favWrap" hidden><div class="chips" id="favChips" style="margin-bottom:8px"></div></div>
   <div class="seg" id="kindSeg">
     <button type="button" data-k="expense" aria-pressed="true">Spent</button>
     <button type="button" data-k="income" aria-pressed="false">Earned</button>
@@ -273,7 +287,9 @@ dialog{border-radius:22px;margin:auto}
     <div><label for="txDate">Date</label><input id="txDate" type="date"></div>
     <div><label for="txNote">Note</label><input id="txNote" placeholder="Optional" autocomplete="off"></div>
   </div>
-  <div class="btns"><button class="btn main" id="txSave" type="submit" style="flex:1">Save</button><button type="button" class="btn danger" id="txDel" hidden>Delete</button></div>
+  <div id="freqWrap"><label for="txFreq">How often</label><select id="txFreq"><option value="once">Just once</option><option value="weekly">Every week</option><option value="biweekly">Every 2 weeks</option><option value="monthly">Every month</option></select>
+    <p class="muted small" id="freqNote" style="margin:6px 0 0" hidden>It logs itself on the date above and then on schedule.</p></div>
+  <div class="btns"><button class="btn main" id="txSave" type="submit" style="flex:1">Save</button><button type="button" class="btn" id="txFav">Save as favorite</button><button type="button" class="btn danger" id="txDel" hidden>Delete</button></div>
 </form></dialog>
 
 <!-- Goal -->
@@ -332,14 +348,18 @@ const daysIn = m => { const [y, mo] = m.split('-').map(Number); return new Date(
 const niceDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'}); };
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 let toastT;
-const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); };
+const toast = (msg, undo) => {
+  const t = $('toast'); t.textContent = msg; t.classList.toggle('act', !!undo);
+  if (undo) { const b = document.createElement('button'); b.className = 'undo'; b.type = 'button'; b.textContent = 'Undo'; b.onclick = () => { t.classList.remove('on', 'act'); undo(); }; t.append(b); }
+  t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on', 'act'), undo ? 5000 : 2200);
+};
 
 /* ---------- starting categories (you can add more on the Budgets tab) ---------- */
 const BASE_CATS = ['Groceries', 'Eating out', 'Home', 'Transport', 'Bills', 'Shopping', 'Fun', 'Health', 'Gifts', 'Other'];
 const INCOME_CATS = ['Paycheck', 'Side money', 'Gift', 'Other income'];
 
 /* ---------- state ---------- */
-let tx = [], goals = [], bills = [], settings = {cats: [], budgets: {}};
+let tx = [], goals = [], bills = [], reps = [], favs = [], settings = {cats: [], budgets: {}};
 let setLoaded = false, canSave = false;
 let view = 'home', month = monthOf(today()), kindFilter = 'all';
 let base = null; /* set up near the end: saves to this device */
@@ -385,12 +405,15 @@ function txRow(t) {
   const sign = t.kind === 'income' ? '+' : t.kind === 'expense' ? '-' : '';
   const aCls = t.kind === 'income' ? 'pos' : '';
   return `<button class="tx" data-tx="${esc(t.id)}"><span class="dot ${cls}">${initial(title)}</span>
-    <span class="mid"><b>${esc(title)}</b><span>${esc(t.note || niceDate(t.date))}</span></span>
+    <span class="mid"><b>${esc(title)}</b><span>${t.rep ? 'Repeats' + (t.note ? ', ' : '') : ''}${esc(t.note || (t.rep ? '' : niceDate(t.date)))}</span></span>
     <span class="amt num ${aCls}">${sign}${esc(money(t.amt))}</span></button>`;
 }
 const byNewest = (a, b) => (b.date + (b.at || '')).localeCompare(a.date + (a.at || ''));
 
+const favLabel = f => f.note || f.cat;
 function drawHome(T) {
+  $('quickCard').hidden = !favs.length;
+  $('quickChips').innerHTML = favs.map(f => `<button class="fav" data-quick="${esc(f.id)}">${esc(favLabel(f))}<small class="num">${f.kind === 'income' ? '+' : ''}${esc(money(f.amt))}</small></button>`).join('');
   /* budget meter */
   const budgets = settings.budgets || {};
   const total = Object.values(budgets).reduce((s, v) => s + (v || 0), 0);
@@ -510,7 +533,15 @@ function billStatus() {
   }).sort((a, b) => a.paid - b.paid || a.daysAway - b.daysAway);
 }
 
+const FREQ = {weekly: 'Every week', biweekly: 'Every 2 weeks', monthly: 'Every month'};
 function drawBills() {
+  $('repList').innerHTML = reps.length ? reps.slice().sort((a, b) => nextRep(a).localeCompare(nextRep(b))).map(p => `<div><button class="tx" data-rep="${esc(p.id)}" style="padding:6px 0">
+    <span class="dot ${p.kind === 'income' ? 'in' : ''}">${initial(p.note || p.cat)}</span>
+    <span class="mid"><b>${esc(p.note || p.cat)}</b><span>${esc(FREQ[p.freq] || '')}, next ${esc(niceDate(nextRep(p)))}</span></span>
+    <span class="amt num ${p.kind === 'income' ? 'pos' : ''}">${p.kind === 'income' ? '+' : '-'}${esc(money(p.amt))}</span></button></div>`).join('')
+    : '<div class="empty">None yet. Add your paycheck so it logs itself.</div>';
+  $('favList').innerHTML = favs.length ? favs.map(f => `<div class="row"><span>${esc(favLabel(f))} <span class="muted small">${esc(f.cat)}</span></span><span class="num">${f.kind === 'income' ? '+' : ''}${esc(money(f.amt))} <button class="link" data-fav-del="${esc(f.id)}" aria-label="Remove ${esc(favLabel(f))}" style="margin-left:10px">Remove</button></span></div>`).join('')
+    : '<div class="empty">No favorites yet.</div>';
   const list = billStatus();
   const total = bills.reduce((s, b) => s + b.amt, 0), unpaid = list.filter(b => !b.paid).reduce((s, b) => s + b.amt, 0);
   $('billSum').innerHTML = bills.length ? `<span class="num">${esc(money(total))}</span> a month in bills. <span class="num">${esc(money(unpaid))}</span> still to pay in ${esc(monthName(monthOf(today())))}.` : 'Add the bills you pay every month (rent, phone, streaming). Tap "Mark paid" when you pay one and it gets logged as spending.';
@@ -546,6 +577,8 @@ async function write(fn, okMsg) {
 const txRef = id => base.collection('tx').doc(id);
 const goalRef = id => base.collection('goals').doc(id);
 const billRef = id => base.collection('bills').doc(id);
+const repRef = id => base.collection('reps').doc(id);
+const favRef = id => base.collection('favs').doc(id);
 const setRef = () => base.collection('prefs').doc('settings');
 async function saveSettings() { if (!setLoaded) { toast('Still loading, try again in a moment'); return; } await write(() => setRef().set({cats: settings.cats || [], budgets: settings.budgets || {}})); }
 
@@ -580,8 +613,21 @@ function setKind(k) {
 document.querySelectorAll('#kindSeg button').forEach(b => b.onclick = () => setKind(b.dataset.k));
 $('catChips').onclick = e => { const b = e.target.closest('[data-cat]'); if (!b) return; pickedCat = b.dataset.cat; $('catChips').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 
+let editingRep = null;
+function showFreq() {
+  const canRepeat = !editing && (kind === 'expense' || kind === 'income');
+  $('freqWrap').hidden = !canRepeat; if (!canRepeat && !editingRep) $('txFreq').value = 'once';
+  $('freqNote').hidden = $('txFreq').value === 'once';
+  $('txFav').hidden = !!editing || !!editingRep || !(kind === 'expense' || kind === 'income');
+  $('favWrap').hidden = !!editing || !!editingRep || !favs.length;
+}
+$('txFreq').onchange = showFreq;
+document.querySelectorAll('#kindSeg button').forEach(b => b.addEventListener('click', showFreq));
 function openTx(t, preset) {
-  editing = t || null;
+  editing = t || null; editingRep = null;
+  $('kindSeg').querySelector('[data-k=save]').hidden = false;
+  $('txFreq').value = 'once';
+  $('favChips').innerHTML = favs.map(f => `<button type="button" class="fav" data-fill="${esc(f.id)}">${esc(favLabel(f))}<small class="num">${esc(money(f.amt))}</small></button>`).join('');
   $('txTitle').textContent = t ? 'Edit entry' : 'Add an entry';
   pickedCat = t ? t.cat : (preset && preset.cat) || pickedCat;
   setKind(t ? t.kind : (preset && preset.kind) || 'expense');
@@ -589,10 +635,49 @@ function openTx(t, preset) {
   $('txAmt').value = t ? (t.amt / 100).toFixed(2) : '';
   $('txDate').value = t ? t.date : (month === monthOf(today()) ? today() : month + '-01');
   $('txNote').value = t ? (t.note || '') : '';
-  $('txDel').hidden = !t;
+  $('txDel').hidden = !t; $('txDel').textContent = 'Delete';
   $('txSave').disabled = !canSave;
+  showFreq();
   $('txDlg').showModal(); $('txAmt').focus();
 }
+/* the same sheet edits a repeating entry */
+function openRep(p) {
+  openTx(null, {kind: p ? p.kind : 'income', cat: p ? p.cat : 'Paycheck'});
+  editingRep = p || 'new';
+  $('kindSeg').querySelector('[data-k=save]').hidden = true;
+  $('txTitle').textContent = p ? 'Edit repeating entry' : 'New repeating entry';
+  $('txFreq').innerHTML = '<option value="weekly">Every week</option><option value="biweekly">Every 2 weeks</option><option value="monthly">Every month</option>';
+  $('txFreq').value = p ? p.freq : 'biweekly';
+  if (p) { $('txAmt').value = (p.amt / 100).toFixed(2); $('txNote').value = p.note || ''; $('txDate').value = p.start; }
+  $('freqWrap').hidden = false; $('freqNote').hidden = false; $('favWrap').hidden = true; $('txFav').hidden = true;
+  $('txDel').hidden = !p; $('txDel').textContent = 'Stop repeating';
+}
+$('txDlg').addEventListener('close', () => { if ($('txFreq').options.length !== 4) $('txFreq').innerHTML = '<option value="once">Just once</option><option value="weekly">Every week</option><option value="biweekly">Every 2 weeks</option><option value="monthly">Every month</option>'; });
+$('favChips').onclick = e => {
+  const b = e.target.closest('[data-fill]'); if (!b) return;
+  const f = favs.find(x => x.id === b.dataset.fill); if (!f) return;
+  pickedCat = f.cat; setKind(f.kind); $('txAmt').value = (f.amt / 100).toFixed(2); $('txNote').value = f.note || ''; showFreq();
+};
+$('txFav').onclick = async () => {
+  const amt = toCents($('txAmt').value);
+  if (!(amt > 0)) { toast('Type an amount first'); $('txAmt').focus(); return; }
+  const f = {kind, amt, cat: pickedCat, note: $('txNote').value.trim().slice(0, 40)};
+  if (favs.some(x => x.kind === f.kind && x.amt === f.amt && x.cat === f.cat && (x.note || '') === f.note)) { toast('Already a favorite'); return; }
+  await write(() => favRef(newId()).set(f), 'Saved as favorite');
+  $('favChips').innerHTML = favs.map(x => `<button type="button" class="fav" data-fill="${esc(x.id)}">${esc(favLabel(x))}<small class="num">${esc(money(x.amt))}</small></button>`).join('');
+};
+/* one tap on Home logs a favorite for today, with Undo */
+document.addEventListener('click', async e => {
+  const q = e.target.closest('[data-quick]'); if (!q || !e.isTrusted) return;
+  const f = favs.find(x => x.id === q.dataset.quick); if (!f) return;
+  const id = newId();
+  await write(() => txRef(id).set({kind: f.kind, amt: f.amt, cat: f.cat, note: f.note || '', date: today(), at: new Date().toISOString()}));
+  toast(`Logged ${favLabel(f)} ${money(f.amt)}`, () => write(() => txRef(id).delete(), 'Removed'));
+});
+document.addEventListener('click', async e => {
+  const d = e.target.closest('[data-fav-del]'); if (d && e.isTrusted) { const f = favs.find(x => x.id === d.dataset.favDel); if (f && await ask('Remove this favorite?', `"${favLabel(f)}" will stop showing on Home. Entries you logged stay.`, 'Remove')) await write(() => favRef(f.id).delete(), 'Removed'); }
+  const p = e.target.closest('[data-rep]'); if (p) openRep(reps.find(x => x.id === p.dataset.rep));
+});
 $('fab').onclick = $('sideAdd').onclick = () => openTx(null, view === 'savings' ? {kind: 'save'} : null);
 /* N adds an entry when you are not typing in a box */
 addEventListener('keydown', e => {
@@ -604,6 +689,14 @@ $('txForm').onsubmit = async e => {
   e.preventDefault();
   const amt = toCents($('txAmt').value);
   if (!(amt > 0)) { toast('Type an amount above zero'); $('txAmt').focus(); return; }
+  const freq = $('txFreq').value;
+  if (editingRep || ((kind === 'expense' || kind === 'income') && !editing && freq !== 'once')) {
+    const old = editingRep && editingRep !== 'new' ? editingRep : null;
+    const p = {kind, amt, cat: pickedCat, note: $('txNote').value.trim().slice(0, 120), freq, start: $('txDate').value || today()};
+    $('txDlg').close();
+    if (await write(() => repRef(old ? old.id : newId()).set(p), old ? 'Repeating entry updated' : 'Repeating entry saved')) runRepeats();
+    return;
+  }
   const isSave = kind === 'save' || kind === 'withdraw';
   if (isSave && !$('txGoal').value) { toast('Make a savings goal first'); return; }
   const id = editing ? editing.id : newId();
@@ -611,13 +704,20 @@ $('txForm').onsubmit = async e => {
     cat: isSave ? 'Savings' : pickedCat, at: editing ? (editing.at || new Date().toISOString()) : new Date().toISOString()};
   if (isSave) doc.goal = $('txGoal').value;
   if (editing && editing.bill) doc.bill = editing.bill;
+  if (editing && editing.rep) doc.rep = editing.rep;
   $('txDlg').close();
   await write(() => txRef(id).set(doc), editing ? 'Updated' : 'Saved');
   if (!editing && monthOf(doc.date) !== month) { month = monthOf(doc.date); keepMonth(); render(); }
 };
 /* delete needs a real tap, then a yes */
 $('txDel').onclick = async e => {
-  if (!e.isTrusted || !editing) return;
+  if (!e.isTrusted) return;
+  if (editingRep && editingRep !== 'new') {
+    const p = editingRep; $('txDlg').close();
+    if (await ask('Stop repeating?', `"${p.note || p.cat}" will stop logging itself. Entries it already logged stay.`, 'Stop')) await write(() => repRef(p.id).delete(), 'Stopped');
+    return;
+  }
+  if (!editing) return;
   const t = editing; $('txDlg').close();
   if (await ask('Delete this entry?', `${money(t.amt)} on ${niceDate(t.date)}. This can't be undone.`, 'Delete')) await write(() => txRef(t.id).delete(), 'Deleted');
 };
@@ -684,6 +784,7 @@ function openBill(b) {
   $('bDel').hidden = !b; $('billDlg').showModal(); $('bName').focus();
 }
 $('addBill').onclick = () => openBill();
+$('addRep').onclick = () => openRep(null);
 $('billForm').onsubmit = async e => {
   e.preventDefault();
   const name = $('bName').value.trim(), amt = toCents($('bAmt').value), day = parseInt($('bDay').value, 10);
@@ -764,7 +865,7 @@ $('restoreFile').onchange = async e => {
   if (!ok) return;
   const merge = (list, add) => { const m = new Map(list.map(x => [x.id, x])); for (const x of add || []) if (x && typeof x.id === 'string') m.set(x.id, x); return [...m.values()]; };
   tx = merge(tx, d.tx.filter(t => t && t.date && t.amt > 0));
-  goals = merge(goals, d.goals); bills = merge(bills, d.bills);
+  goals = merge(goals, d.goals); bills = merge(bills, d.bills); reps = merge(reps, d.reps); favs = merge(favs, d.favs);
   const sc = d.settings || {};
   settings = {cats: [...new Set([...(settings.cats || []), ...(sc.cats || [])])], budgets: {...(settings.budgets || {}), ...(sc.budgets || {})}, up: Date.now()};
   persist(); render(); toast('Backup added');
@@ -774,7 +875,7 @@ $('restoreFile').onchange = async e => {
 const KEY = 'moneymoves-data-v1', BKEY = 'moneymoves-last-backup';
 function status(msg) { $('status').textContent = msg || ''; }
 let tomb = {}; /* deleted item id -> when it was deleted, so a delete also reaches your other device */
-function snapshot() { return {tx, goals, bills, settings, tomb}; }
+function snapshot() { return {tx, goals, bills, reps, favs, settings, tomb}; }
 function persist(fromSync) {
   try { localStorage.setItem(KEY, JSON.stringify(snapshot())); }
   catch (e) { toast('Could not save on this device'); return false; }
@@ -789,8 +890,8 @@ function backupNote() {
   $('backupNote').className = 'small ' + (!last || days > 14 ? 'neg' : 'muted');
 }
 /* a tiny stand-in so the rest of the page can keep calling base.collection(...).doc(...).set() */
-const lists = {tx: () => tx, goals: () => goals, bills: () => bills};
-const putList = {tx: v => { tx = v; }, goals: v => { goals = v; }, bills: v => { bills = v; }};
+const lists = {tx: () => tx, goals: () => goals, bills: () => bills, reps: () => reps, favs: () => favs};
+const putList = {tx: v => { tx = v; }, goals: v => { goals = v; }, bills: v => { bills = v; }, reps: v => { reps = v; }, favs: v => { favs = v; }};
 base = {collection: name => ({doc: id => ({
   async set(d) {
     if (name === 'prefs') settings = {cats: [...(d.cats || [])], budgets: {...(d.budgets || {})}, up: Date.now()};
@@ -803,7 +904,7 @@ base = {collection: name => ({doc: id => ({
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); tx = d.tx || []; goals = d.goals || []; bills = d.bills || []; settings = {cats: [], budgets: {}, ...(d.settings || {})}; tomb = d.tomb || {}; }
+    if (raw) { const d = JSON.parse(raw); tx = d.tx || []; goals = d.goals || []; bills = d.bills || []; reps = d.reps || []; favs = d.favs || []; settings = {cats: [], budgets: {}, ...(d.settings || {})}; tomb = d.tomb || {}; }
     canSave = true; setLoaded = true;
     localStorage.setItem(KEY + '-test', '1'); localStorage.removeItem(KEY + '-test');
   } catch (e) { canSave = false; status('This browser is blocking storage (private mode?), so entries cannot be saved here.'); }
@@ -811,6 +912,33 @@ function load() {
   status(canSave ? '' : $('status').textContent);
   backupNote();
 }
+/* ---------- repeating entries: log each due date once (same id on every device, so no doubles) ---------- */
+const ymd = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+function repDate(p, k) {
+  const [y, m, d] = p.start.split('-').map(Number);
+  if (p.freq === 'monthly') return ymd(new Date(y, m - 1 + k, Math.min(d, new Date(y, m + k, 0).getDate())));
+  return ymd(new Date(y, m - 1, d + k * (p.freq === 'weekly' ? 7 : 14)));
+}
+function nextRep(p) { const t = today(); for (let k = 0; k < 2000; k++) { const d = repDate(p, k); if (d > t) return d; } return p.start; }
+function fillRepeats() {
+  const t = today(), have = new Set(tx.map(x => x.id)); let n = 0;
+  for (const p of reps) {
+    if (!p.start || !FREQ[p.freq]) continue;
+    for (let k = 0; k < 400; k++) {
+      const d = repDate(p, k); if (d > t) break;
+      const id = 'r-' + p.id + '-' + d;
+      if (have.has(id) || tomb[id]) continue;
+      tx.push({id, kind: p.kind, amt: p.amt, cat: p.cat, note: p.note || '', date: d, rep: p.id, at: new Date().toISOString(), up: Date.now()});
+      have.add(id); n++;
+    }
+  }
+  return n;
+}
+function runRepeats() {
+  const n = fillRepeats();
+  if (n) { persist(); render(); toast(`Logged ${n} repeating entr${n === 1 ? 'y' : 'ies'}`); }
+}
+
 /* ---------- sync: locked on this device, stored in a private GitHub gist ---------- */
 const SKEY = 'moneymoves-sync', GIST_DESC = 'MoneyMoves sync (locked)', GIST_FILE = 'moneymoves.locked';
 let sync = null; try { sync = JSON.parse(localStorage.getItem(SKEY)); } catch (e) {}
@@ -853,7 +981,7 @@ function mergeAll(a, b) {
   const old = Date.now() - 180 * 864e5; for (const k in t) if (t[k] < old) delete t[k];
   const list = (x = [], y = []) => { const m = new Map(); for (const i of [...x, ...y]) { const o = m.get(i.id); if (!o || (i.up || 0) > (o.up || 0)) m.set(i.id, i); } return [...m.values()].filter(i => !(t[i.id] >= (i.up || 0))).sort((p, q) => p.id < q.id ? -1 : 1); };
   const sa = a.settings || {}, sb = b.settings || {};
-  return {tx: list(a.tx, b.tx), goals: list(a.goals, b.goals), bills: list(a.bills, b.bills), settings: (sa.up || 0) >= (sb.up || 0) ? sa : sb, tomb: t};
+  return {tx: list(a.tx, b.tx), goals: list(a.goals, b.goals), bills: list(a.bills, b.bills), reps: list(a.reps, b.reps), favs: list(a.favs, b.favs), settings: (sa.up || 0) >= (sb.up || 0) ? sa : sb, tomb: t};
 }
 const sameData = (x, y) => JSON.stringify(mergeAll(x, {})) === JSON.stringify(mergeAll(y, {}));
 let syncBusy = false, syncAgain = false, syncTimer = null, syncErr = '';
@@ -869,10 +997,12 @@ async function doSync() {
       try { remote = await unlock(text); } catch (e) { throw {why: 'pass'}; }
     }
     const merged = remote ? mergeAll(snapshot(), remote) : mergeAll(snapshot(), {});
-    tx = merged.tx; goals = merged.goals; bills = merged.bills; settings = {cats: [], budgets: {}, ...merged.settings}; tomb = merged.tomb;
+    tx = merged.tx; goals = merged.goals; bills = merged.bills; reps = merged.reps; favs = merged.favs; settings = {cats: [], budgets: {}, ...merged.settings}; tomb = merged.tomb;
+    fillRepeats();
+    const cur = snapshot();
     persist(true); render();
-    if (!remote || !sameData(merged, remote)) {
-      const body = await lock(merged);
+    if (!remote || !sameData(cur, remote)) {
+      const body = await lock(cur);
       if (sync.gist) await gh('/gists/' + sync.gist, {method: 'PATCH', body: JSON.stringify({files: {[GIST_FILE]: {content: body}}})});
       else { const g = await gh('/gists', {method: 'POST', body: JSON.stringify({description: GIST_DESC, public: false, files: {[GIST_FILE]: {content: body}}})}); sync.gist = g.id; }
     }
@@ -923,8 +1053,8 @@ $('syncStop').onclick = async e => {
   if (await ask('Turn off sync here?', 'Your entries stay on this device. Changes here will stop reaching your other device. Your other device keeps syncing.', 'Turn off')) { sync = null; syncErr = ''; saveSync(); drawSync(); }
 };
 addEventListener('online', () => doSync());
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
-setInterval(() => { if (document.visibilityState === 'visible') doSync(); else drawSync(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { runRepeats(); doSync(); } });
+setInterval(() => { if (document.visibilityState === 'visible') { runRepeats(); doSync(); } else drawSync(); }, 60000);
 
 /* other tabs or windows of the app stay in step */
 addEventListener('storage', e => { if (e.key === KEY) { load(); render(); } });
@@ -933,6 +1063,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 
 load();
 go();
+runRepeats();
 drawSync();
 doSync();
 }
