@@ -153,7 +153,7 @@ dialog{border-radius:22px;margin:auto}
 <body>
 <header>
   <div class="hrow">
-    <div class="brand"><h1>MoneyMoves</h1><small>v2.0</small></div>
+    <div class="brand"><h1>MoneyMoves</h1><small>v2.1</small></div>
     <div class="month">
       <button id="prevM" aria-label="Previous month">&#8249;</button>
       <span id="monthLbl" class="num"></span>
@@ -205,9 +205,26 @@ dialog{border-radius:22px;margin:auto}
       <div class="btns"><button class="btn" id="addCat">+ Add a category</button></div>
     </div>
     <div class="card"><h3>Last 6 months</h3><p class="muted small" style="margin:0 0 6px">Spending each month. The number on the right is what you kept after spending and saving.</p><div id="trend"></div></div>
+    <div class="card" id="syncCard">
+      <h3>Sync your iPhone and Mac</h3>
+      <div id="syncOff">
+        <p class="muted small" style="margin:0">Turn this on once on each device and your entries stay in step by themselves. Everything is locked with a passphrase only you know before it leaves this device, then kept in a private note on your GitHub account. Nobody else can read it, GitHub included.</p>
+        <ol class="small" style="margin:10px 0 0;padding-left:20px">
+          <li><a class="link" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=MoneyMoves%20sync" target="_blank" rel="noopener">Make a GitHub key</a> (set Expiration to No expiration, then Generate token, then copy it). Use the same key on both devices.</li>
+          <li>Paste it below and pick a passphrase. Use the same passphrase on both devices.</li>
+        </ol>
+        <label for="syncToken">GitHub key</label><input id="syncToken" type="password" autocomplete="off" placeholder="ghp_...">
+        <label for="syncPass">Passphrase (8 or more characters)</label><input id="syncPass" type="password" autocomplete="new-password">
+        <div class="btns"><button class="btn main" id="syncOn">Turn on sync</button></div>
+      </div>
+      <div id="syncOnBox" hidden>
+        <p class="small" style="margin:0" id="syncState"></p>
+        <div class="btns"><button class="btn" id="syncNow">Sync now</button><button class="btn" id="syncStop">Turn off on this device</button></div>
+      </div>
+    </div>
     <div class="card">
       <h3>Back up and move your data</h3>
-      <p class="muted small" style="margin:0">Your entries are saved only in this browser on this device. Nothing is sent anywhere. To move everything to your other device, tap Send with AirDrop, then on the other device open MoneyMoves and tap Add from backup file.</p>
+      <p class="muted small" style="margin:0">A backup file is handy to keep, or to move data without sync. To move everything to your other device, tap Send with AirDrop, then on the other device open MoneyMoves and tap Add from backup file.</p>
       <p id="backupNote" class="small muted" style="margin:6px 0 0"></p>
       <div class="btns"><button class="btn gold" id="airdrop" hidden>Send with AirDrop</button><button class="btn" id="dlBackup">Save backup file</button><label class="btn" for="restoreFile" style="margin:0;display:inline-flex;align-items:center;font-size:16px;cursor:pointer">Add from backup file</label><input type="file" id="restoreFile" accept=".json,application/json" hidden></div>
       <h3 style="margin-top:18px">Spreadsheet</h3>
@@ -237,7 +254,7 @@ dialog{border-radius:22px;margin:auto}
   <button role="tab" data-v="budgets"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>Budgets</button>
   <button role="tab" data-v="bills"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Bills</button>
 </div>
-  <div class="side-only side-foot">Saved on this Mac only.<br>Press N to add an entry.</div>
+  <div class="side-only side-foot"><span id="sideSync">Saved on this Mac only.</span><br>Press N to add an entry.</div>
 </nav>
 
 <!-- Add or edit an entry -->
@@ -749,17 +766,20 @@ $('restoreFile').onchange = async e => {
   tx = merge(tx, d.tx.filter(t => t && t.date && t.amt > 0));
   goals = merge(goals, d.goals); bills = merge(bills, d.bills);
   const sc = d.settings || {};
-  settings = {cats: [...new Set([...(settings.cats || []), ...(sc.cats || [])])], budgets: {...(settings.budgets || {}), ...(sc.budgets || {})}};
+  settings = {cats: [...new Set([...(settings.cats || []), ...(sc.cats || [])])], budgets: {...(settings.budgets || {}), ...(sc.budgets || {})}, up: Date.now()};
   persist(); render(); toast('Backup added');
 };
 
 /* ---------- saving on this device only (nothing is sent anywhere) ---------- */
 const KEY = 'moneymoves-data-v1', BKEY = 'moneymoves-last-backup';
 function status(msg) { $('status').textContent = msg || ''; }
-function snapshot() { return {tx, goals, bills, settings}; }
-function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify(snapshot())); return true; }
+let tomb = {}; /* deleted item id -> when it was deleted, so a delete also reaches your other device */
+function snapshot() { return {tx, goals, bills, settings, tomb}; }
+function persist(fromSync) {
+  try { localStorage.setItem(KEY, JSON.stringify(snapshot())); }
   catch (e) { toast('Could not save on this device'); return false; }
+  if (!fromSync) scheduleSync();
+  return true;
 }
 function markBackup() { try { localStorage.setItem(BKEY, today()); } catch (e) {} backupNote(); }
 function backupNote() {
@@ -773,17 +793,17 @@ const lists = {tx: () => tx, goals: () => goals, bills: () => bills};
 const putList = {tx: v => { tx = v; }, goals: v => { goals = v; }, bills: v => { bills = v; }};
 base = {collection: name => ({doc: id => ({
   async set(d) {
-    if (name === 'prefs') settings = {cats: [...(d.cats || [])], budgets: {...(d.budgets || {})}};
-    else putList[name]([...lists[name]().filter(x => x.id !== id), {...d, id}]);
+    if (name === 'prefs') settings = {cats: [...(d.cats || [])], budgets: {...(d.budgets || {})}, up: Date.now()};
+    else putList[name]([...lists[name]().filter(x => x.id !== id), {...d, id, up: Date.now()}]);
     if (!persist()) throw {code: 'quota_exceeded'};
     render();
   },
-  async delete() { putList[name](lists[name]().filter(x => x.id !== id)); persist(); render(); }
+  async delete() { putList[name](lists[name]().filter(x => x.id !== id)); tomb[id] = Date.now(); persist(); render(); }
 })})};
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); tx = d.tx || []; goals = d.goals || []; bills = d.bills || []; settings = {cats: [], budgets: {}, ...(d.settings || {})}; }
+    if (raw) { const d = JSON.parse(raw); tx = d.tx || []; goals = d.goals || []; bills = d.bills || []; settings = {cats: [], budgets: {}, ...(d.settings || {})}; tomb = d.tomb || {}; }
     canSave = true; setLoaded = true;
     localStorage.setItem(KEY + '-test', '1'); localStorage.removeItem(KEY + '-test');
   } catch (e) { canSave = false; status('This browser is blocking storage (private mode?), so entries cannot be saved here.'); }
@@ -791,6 +811,121 @@ function load() {
   status(canSave ? '' : $('status').textContent);
   backupNote();
 }
+/* ---------- sync: locked on this device, stored in a private GitHub gist ---------- */
+const SKEY = 'moneymoves-sync', GIST_DESC = 'MoneyMoves sync (locked)', GIST_FILE = 'moneymoves.locked';
+let sync = null; try { sync = JSON.parse(localStorage.getItem(SKEY)); } catch (e) {}
+const saveSync = () => { try { sync ? localStorage.setItem(SKEY, JSON.stringify(sync)) : localStorage.removeItem(SKEY); } catch (e) {} };
+const te = new TextEncoder(), td = new TextDecoder();
+const toB64 = buf => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode.apply(null, a.subarray(i, i + 32768)); return btoa(s); };
+const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function makeKey(pass, saltB64) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveBits']);
+  return toB64(await crypto.subtle.deriveBits({name: 'PBKDF2', salt: fromB64(saltB64), iterations: 310000, hash: 'SHA-256'}, base, 256));
+}
+const aesKey = k => crypto.subtle.importKey('raw', fromB64(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function lock(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await aesKey(sync.key), te.encode(JSON.stringify(obj)));
+  return JSON.stringify({app: 'MoneyMoves', v: 1, salt: sync.salt, iv: toB64(iv), ct: toB64(ct)});
+}
+async function unlock(text, key) {
+  const d = JSON.parse(text);
+  const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: fromB64(d.iv)}, await aesKey(key || sync.key), fromB64(d.ct));
+  return JSON.parse(td.decode(pt));
+}
+async function gh(path, opts = {}, token = sync && sync.token) {
+  const r = await fetch('https://api.github.com' + path, {...opts, cache: 'no-store', headers: {Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', ...(opts.body ? {'Content-Type': 'application/json'} : {})}});
+  if (r.status === 401) throw {why: 'key'};
+  if (r.status === 404) throw {why: 'gone'};
+  if (!r.ok) throw {why: 'net'};
+  return r.json();
+}
+async function readGist(id, token) {
+  const g = await gh('/gists/' + id, {}, token), f = g.files && g.files[GIST_FILE];
+  if (!f) throw {why: 'gone'};
+  if (!f.truncated) return f.content;
+  const r = await fetch(f.raw_url, {cache: 'no-store'}); if (!r.ok) throw {why: 'net'}; return r.text();
+}
+/* newest change of each item wins; deleted items stay deleted */
+function mergeAll(a, b) {
+  const t = {...(a.tomb || {})};
+  for (const [k, v] of Object.entries(b.tomb || {})) t[k] = Math.max(t[k] || 0, v);
+  const old = Date.now() - 180 * 864e5; for (const k in t) if (t[k] < old) delete t[k];
+  const list = (x = [], y = []) => { const m = new Map(); for (const i of [...x, ...y]) { const o = m.get(i.id); if (!o || (i.up || 0) > (o.up || 0)) m.set(i.id, i); } return [...m.values()].filter(i => !(t[i.id] >= (i.up || 0))).sort((p, q) => p.id < q.id ? -1 : 1); };
+  const sa = a.settings || {}, sb = b.settings || {};
+  return {tx: list(a.tx, b.tx), goals: list(a.goals, b.goals), bills: list(a.bills, b.bills), settings: (sa.up || 0) >= (sb.up || 0) ? sa : sb, tomb: t};
+}
+const sameData = (x, y) => JSON.stringify(mergeAll(x, {})) === JSON.stringify(mergeAll(y, {}));
+let syncBusy = false, syncAgain = false, syncTimer = null, syncErr = '';
+function scheduleSync() { if (!sync) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 1500); }
+async function doSync() {
+  if (!sync || !navigator.onLine) { drawSync(); return; }
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true; drawSync('Syncing...');
+  try {
+    let remote = null;
+    if (sync.gist) {
+      const text = await readGist(sync.gist);
+      try { remote = await unlock(text); } catch (e) { throw {why: 'pass'}; }
+    }
+    const merged = remote ? mergeAll(snapshot(), remote) : mergeAll(snapshot(), {});
+    tx = merged.tx; goals = merged.goals; bills = merged.bills; settings = {cats: [], budgets: {}, ...merged.settings}; tomb = merged.tomb;
+    persist(true); render();
+    if (!remote || !sameData(merged, remote)) {
+      const body = await lock(merged);
+      if (sync.gist) await gh('/gists/' + sync.gist, {method: 'PATCH', body: JSON.stringify({files: {[GIST_FILE]: {content: body}}})});
+      else { const g = await gh('/gists', {method: 'POST', body: JSON.stringify({description: GIST_DESC, public: false, files: {[GIST_FILE]: {content: body}}})}); sync.gist = g.id; }
+    }
+    sync.last = Date.now(); saveSync(); syncErr = '';
+  } catch (e) {
+    syncErr = e && e.why === 'key' ? 'Your GitHub key stopped working. Turn sync off and on with a new key.'
+      : e && e.why === 'pass' ? 'The passphrase does not match the one on your other device.'
+      : e && e.why === 'gone' ? 'The sync note on GitHub was deleted. Turn sync off and on again.'
+      : 'Could not reach GitHub. Your entries are safe here and will sync when you are back online.';
+  }
+  syncBusy = false; drawSync();
+  if (syncAgain) { syncAgain = false; doSync(); }
+}
+function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' hr ago'; }
+function drawSync(now) {
+  $('syncOff').hidden = !!sync; $('syncOnBox').hidden = !sync;
+  const line = !sync ? 'Saved on this device only.' : now || syncErr || (sync.last ? 'Synced ' + ago(sync.last) + '.' : 'Sync is on.');
+  $('syncState').textContent = sync ? (syncErr && !now ? line : 'Sync is on. ' + line.replace('Sync is on.', '').trim()) : '';
+  $('syncState').className = 'small ' + (syncErr && !now ? 'neg' : 'muted');
+  $('sideSync').textContent = !sync ? 'Saved on this Mac only.' : syncErr ? 'Sync needs a look (Budgets tab).' : now || (sync.last ? 'Synced ' + ago(sync.last) + '.' : 'Sync is on.');
+}
+$('syncOn').onclick = async () => {
+  const token = $('syncToken').value.trim(), pass = $('syncPass').value;
+  if (!token) { toast('Paste your GitHub key first'); return; }
+  if (pass.length < 8) { toast('Passphrase needs 8 or more characters'); return; }
+  if (!window.crypto?.subtle) { toast('This browser cannot lock data here. Open MoneyMoves from its web address.'); return; }
+  const b = $('syncOn'); b.disabled = true; b.textContent = 'Checking...';
+  try {
+    const list = await gh('/gists?per_page=100', {}, token);
+    const found = list.find(g => g.description === GIST_DESC && g.files && g.files[GIST_FILE]);
+    if (found) {
+      const text = await readGist(found.id, token), salt = JSON.parse(text).salt, key = await makeKey(pass, salt);
+      try { await unlock(text, key); } catch (e) { toast('That passphrase does not match your other device'); return; }
+      sync = {token, gist: found.id, salt, key};
+    } else {
+      const salt = toB64(crypto.getRandomValues(new Uint8Array(16)));
+      sync = {token, gist: null, salt, key: await makeKey(pass, salt)};
+    }
+    saveSync(); $('syncToken').value = ''; $('syncPass').value = '';
+    toast('Sync is on'); await doSync();
+  } catch (e) {
+    toast(e && e.why === 'key' ? 'GitHub did not accept that key' : 'Could not reach GitHub, try again');
+  } finally { b.disabled = false; b.textContent = 'Turn on sync'; drawSync(); }
+};
+$('syncNow').onclick = () => doSync();
+$('syncStop').onclick = async e => {
+  if (!e.isTrusted) return;
+  if (await ask('Turn off sync here?', 'Your entries stay on this device. Changes here will stop reaching your other device. Your other device keeps syncing.', 'Turn off')) { sync = null; syncErr = ''; saveSync(); drawSync(); }
+};
+addEventListener('online', () => doSync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
+setInterval(() => { if (document.visibilityState === 'visible') doSync(); else drawSync(); }, 60000);
+
 /* other tabs or windows of the app stay in step */
 addEventListener('storage', e => { if (e.key === KEY) { load(); render(); } });
 /* works offline once opened from the web (not needed when opened as a file on the Mac) */
@@ -798,6 +933,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 
 load();
 go();
+drawSync();
+doSync();
 }
 </script>
 
